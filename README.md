@@ -117,8 +117,32 @@ ao modo claro.
   também aparece ao lado de um valor preenchido divergente, mas só substitui o
   conteúdo se o usuário a aceitar.
 - Em **Revisão**, as mesmas ferramentas de edição trabalham exclusivamente
-  sobre o arquivo produzido na correção. Se esse arquivo ainda não existir, o
-  programa informa isso na tela e não usa o conjunto original como substituto.
+  sobre uma cópia independente do arquivo produzido na correção. Ao entrar
+  pela primeira vez nesse modo, são criados `PopulacaoMP - Extracao revisada.tsv`
+  e `PopulacaoMP - Extracao revisada.tsv.estado.json`. O JSON revisado começa
+  como uma cópia do JSON da correção, preservando comentários do corretor; os
+  comentários do revisor são acrescentados apenas à cópia revisada. Se o
+  arquivo corrigido ainda não existir, o programa informa isso na tela e não
+  usa o conjunto original como substituto.
+- Em **Checagem de inferência**, o programa compara cada linha do TSV original
+  com a linha correspondente do TSV corrigido. Campos vazios no original e
+  preenchidos no corrigido aparecem pulsando em amarelo. A origem identificada
+  na descrição — inclusive o trecho relevante do Chassi usado para derivar
+  Marca, Modelo, Ano, Categoria ou Número de série — fica destacada em amarelo.
+  Quando a origem não for localizada automaticamente, **Selecionar origem**
+  permite marcar manualmente o trecho correspondente na descrição completa.
+  O botão **Marcar inferido** confirma ou remove a confirmação e atualiza apenas
+  a coluna `Dados_inferidos`; os valores corrigidos ficam bloqueados para evitar
+  alterações acidentais durante esta checagem.
+  **Aceitar todas as inferências** confirma de uma vez todos os candidatos da
+  linha atual. A tecla `Shift`, quando o foco não estiver em um campo de edição,
+  executa a mesma ação.
+- Em **Inferência da revisão**, a mesma checagem compara o TSV corrigido com o
+  TSV revisado. Assim, campos que estavam vazios na correção e foram preenchidos
+  durante a revisão aparecem como candidatos. As confirmações, origens e o
+  checkpoint desse modo são salvos somente em
+  `PopulacaoMP - Extracao revisada.tsv` e em seu JSON de estado, sem alterar os
+  artefatos da correção.
 - **Despender atenção** marca o registro para a revisão e deixa os painéis de
   texto e entidades em amarelo-claro. Um segundo clique remove o marcador. Ele
   não remove nem filtra registros: todos os dados seguem para a revisão.
@@ -156,12 +180,21 @@ ao modo claro.
   avançam para o próximo registro.
 - Um segundo clique na caixa do campo ativo ou a tecla `Esc` retira a seleção
   sem apagar seu conteúdo.
+- Com um campo de extração selecionado, a tecla `L` limpa seu conteúdo e remove
+  automaticamente a respectiva marca da coluna `Dados_inferidos`. A letra
+  continua funcionando normalmente quando o cursor estiver dentro de um editor.
 - O clique com o botão direito em qualquer campo abre um menu com as ações
   **Restaurar campo** e **Limpar campo**.
 - As alterações são salvas automaticamente em
   `PopulacaoMP - Extracao corrigida.tsv`. O arquivo original nunca é
   sobrescrito. Os realces e o andamento ficam no arquivo auxiliar
   `PopulacaoMP - Extracao corrigida.tsv.estado.json`.
+  O TSV corrigido inclui a coluna `Dados_inferidos`, com oito dígitos na ordem
+  Categoria, Marca, Modelo, Ano, Estado de uso, Chassi, Motor e Número de
+  série. `1` identifica um valor aceito a partir de uma sugestão derivada de
+  outro dado e `0` identifica os demais; por exemplo, Ano e Número de série
+  inferidos são registrados como `00010001`. Quando não houver inferências, a
+  coluna recebe obrigatoriamente `00000000`.
   A cópia integral é criada ao entrar no modo de correção, portanto até os
   registros que não precisarem de mudanças seguem para a revisão.
 
@@ -171,6 +204,7 @@ Para escolher outros arquivos ou outra porta:
 python3 revisor_corretor.py \
   --arquivo entrada.tsv \
   --saida versao-corrigida.tsv \
+  --saida-revisao versao-revisada.tsv \
   --porta 9000
 ```
 

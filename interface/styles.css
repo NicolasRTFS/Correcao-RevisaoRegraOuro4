@@ -79,7 +79,7 @@ h1 { margin-bottom: 12px; font-size: clamp(28px, 4vw, 42px); line-height: 1.15; 
 h2 { margin-bottom: 0; font-size: 21px; }
 .intro { color: var(--muted); font-size: 17px; }
 
-.mode-options { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 34px; }
+.mode-options { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; margin-top: 34px; }
 .mode-option {
   min-height: 220px;
   padding: 28px;
@@ -278,7 +278,8 @@ kbd {
   .review-comment-indicator,
   .vin-year-code-highlight,
   .field-card.has-chassis-suggestion,
-  .field-card.has-chassis-mismatch { animation: none !important; }
+  .field-card.has-chassis-mismatch,
+  .field-card.inference-candidate { animation: none !important; }
 }
 .comment-popover {
   position: absolute;
@@ -345,6 +346,12 @@ kbd {
 .vin-year-code-highlight.pulsing {
   animation: comment-alert-pulse 2.8s ease-in-out infinite;
 }
+.inference-origin-highlight {
+  color: #4d3700;
+  background: #ffe27a !important;
+  border-bottom-color: #b78a08 !important;
+  box-shadow: 0 0 0 2px rgba(183, 138, 8, .18);
+}
 .record-details { margin: 14px 0 0; color: var(--muted); font-size: 12px; }
 
 .fields { display: grid; gap: 10px; margin-top: 20px; }
@@ -377,6 +384,16 @@ kbd {
   background: #fff0d8;
   animation: chassis-mismatch-pulse 1.8s ease-in-out infinite;
 }
+.field-card.inference-candidate {
+  --vin-year-card-bg: #fff8d8;
+  --vin-year-card-pulse-bg: #ffeb91;
+  --vin-year-card-glow: rgba(192, 122, 22, .24);
+  border-color: #ddb866;
+  background: var(--vin-year-card-bg);
+  animation: vin-year-card-pulse 2.2s ease-in-out infinite;
+}
+.field-card.inference-confirmed { border-color: #4e9b6e; background: #edf8f1; }
+.field-card.inference-unexpected { border-color: #c74440; background: #fff0f0; }
 .field-card.has-chassis-mismatch input,
 .field-card.has-chassis-mismatch select,
 .field-card.has-chassis-mismatch input:focus,
@@ -406,6 +423,29 @@ kbd {
   white-space: nowrap;
 }
 .chassis-suggestion:hover { background: #ffe699; }
+.inference-toggle {
+  flex: 0 0 auto;
+  padding: 7px 9px;
+  color: #6f480b;
+  border: 1px solid #d8b15d;
+  border-radius: 7px;
+  background: #fff1bd;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.inference-toggle.active { color: #245e3c; border-color: #72ac88; background: #dff2e6; }
+.inference-origin-select {
+  flex: 0 0 auto;
+  padding: 7px 9px;
+  color: #735a0c;
+  border: 1px solid #d7bd65;
+  border-radius: 7px;
+  background: #fff9df;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
 .field-card.invalid-chassis input,
 .field-card.invalid-chassis input:focus {
   border-color: #c74440;
@@ -539,6 +579,18 @@ html[data-theme="dark"] .field-card.has-chassis-mismatch {
   border-color: #ef922f;
   background: #3c2916;
 }
+html[data-theme="dark"] .field-card.inference-candidate {
+  --vin-year-card-bg: #352e18;
+  --vin-year-card-pulse-bg: #4b3c17;
+  --vin-year-card-glow: rgba(224, 164, 92, .22);
+  border-color: #826528;
+}
+html[data-theme="dark"] .field-card.inference-confirmed { border-color: #4f956b; background: #193323; }
+html[data-theme="dark"] .field-card.inference-unexpected { border-color: #a94b48; background: #381d1d; }
+html[data-theme="dark"] .inference-toggle { color: #ffe0a3; border-color: #826528; background: #493a1b; }
+html[data-theme="dark"] .inference-toggle.active { color: #b8e4c8; border-color: #4f956b; background: #21452e; }
+html[data-theme="dark"] .inference-origin-select { color: #f2d781; border-color: #77642a; background: #332c19; }
+html[data-theme="dark"] .inference-origin-highlight { color: #2f2405; background: #e4bd4e !important; }
 html[data-theme="dark"] .field-card.has-chassis-mismatch input,
 html[data-theme="dark"] .field-card.has-chassis-mismatch select,
 html[data-theme="dark"] .field-card.has-chassis-mismatch input:focus,

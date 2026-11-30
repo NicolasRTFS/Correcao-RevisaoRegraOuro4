@@ -1,5 +1,5 @@
 {
-  "versao": 3,
+  "versao": 4,
   "registros": [
     {
       "status": "pendente",
@@ -233,10 +233,6 @@
         "Ano": {
           "start": 103,
           "end": 107
-        },
-        "Numero_serie": {
-          "start": 79,
-          "end": 93
         }
       },
       "comentarios": []
@@ -280,10 +276,6 @@
         "Ano": {
           "start": 68,
           "end": 72
-        },
-        "Numero_serie": {
-          "start": 93,
-          "end": 100
         }
       },
       "comentarios": []
@@ -656,6 +648,10 @@
         "Modelo": {
           "start": 12,
           "end": 26
+        },
+        "Numero_serie": {
+          "start": 76,
+          "end": 82
         }
       },
       "comentarios": []
@@ -816,10 +812,6 @@
         "Marca": {
           "start": 17,
           "end": 20
-        },
-        "Numero_serie": {
-          "start": 40,
-          "end": 47
         }
       },
       "comentarios": []
@@ -3247,10 +3239,6 @@
         "Modelo": {
           "start": 23,
           "end": 32
-        },
-        "Numero_serie": {
-          "start": 38,
-          "end": 52
         }
       },
       "comentarios": [
@@ -3308,10 +3296,6 @@
         "Modelo": {
           "start": 23,
           "end": 35
-        },
-        "Numero_serie": {
-          "start": 53,
-          "end": 60
         }
       },
       "comentarios": []
@@ -3349,10 +3333,6 @@
         "Marca": {
           "start": 12,
           "end": 19
-        },
-        "Numero_serie": {
-          "start": 35,
-          "end": 44
         }
       },
       "comentarios": []
@@ -3425,10 +3405,6 @@
         "Ano": {
           "start": 68,
           "end": 72
-        },
-        "Numero_serie": {
-          "start": 43,
-          "end": 52
         }
       },
       "comentarios": []
@@ -3447,10 +3423,6 @@
         "Modelo": {
           "start": 29,
           "end": 38
-        },
-        "Numero_serie": {
-          "start": 50,
-          "end": 59
         }
       },
       "comentarios": []
@@ -3841,6 +3813,10 @@
         "Ano": {
           "start": 73,
           "end": 77
+        },
+        "Numero_serie": {
+          "start": 8,
+          "end": 14
         }
       },
       "comentarios": []
@@ -3863,27 +3839,9 @@
         "Ano": {
           "start": 84,
           "end": 88
-        }
-      },
-      "comentarios": []
-    },
-    {
-      "status": "pendente",
-      "spans": {
-        "Marca": {
-          "start": 41,
-          "end": 45
-        },
-        "Modelo": {
-          "start": 0,
-          "end": 4
-        },
-        "Ano": {
-          "start": 88,
-          "end": 92
         },
         "Numero_serie": {
-          "start": 5,
+          "start": 8,
           "end": 14
         }
       },
@@ -3903,10 +3861,6 @@
         "Ano": {
           "start": 88,
           "end": 92
-        },
-        "Numero_serie": {
-          "start": 5,
-          "end": 14
         }
       },
       "comentarios": []
@@ -3925,10 +3879,6 @@
         "Ano": {
           "start": 88,
           "end": 92
-        },
-        "Numero_serie": {
-          "start": 5,
-          "end": 14
         }
       },
       "comentarios": []
@@ -3947,10 +3897,6 @@
         "Ano": {
           "start": 88,
           "end": 92
-        },
-        "Numero_serie": {
-          "start": 5,
-          "end": 14
         }
       },
       "comentarios": []
@@ -3969,10 +3915,24 @@
         "Ano": {
           "start": 88,
           "end": 92
+        }
+      },
+      "comentarios": []
+    },
+    {
+      "status": "pendente",
+      "spans": {
+        "Marca": {
+          "start": 41,
+          "end": 45
         },
-        "Numero_serie": {
-          "start": 5,
-          "end": 14
+        "Modelo": {
+          "start": 0,
+          "end": 4
+        },
+        "Ano": {
+          "start": 88,
+          "end": 92
         }
       },
       "comentarios": []
@@ -3995,6 +3955,10 @@
         "Modelo": {
           "start": 0,
           "end": 4
+        },
+        "Numero_serie": {
+          "start": 8,
+          "end": 14
         }
       },
       "comentarios": []
@@ -4013,10 +3977,6 @@
         "Ano": {
           "start": 87,
           "end": 91
-        },
-        "Numero_serie": {
-          "start": 5,
-          "end": 14
         }
       },
       "comentarios": []
@@ -4075,6 +4035,10 @@
         "Ano": {
           "start": 77,
           "end": 81
+        },
+        "Numero_serie": {
+          "start": 8,
+          "end": 14
         }
       },
       "comentarios": []
@@ -5253,10 +5217,6 @@
         "Modelo": {
           "start": 15,
           "end": 19
-        },
-        "Numero_serie": {
-          "start": 26,
-          "end": 32
         }
       },
       "comentarios": []
@@ -6243,10 +6203,6 @@
         "Modelo": {
           "start": 25,
           "end": 29
-        },
-        "Numero_serie": {
-          "start": 36,
-          "end": 42
         }
       },
       "comentarios": []
@@ -8247,6 +8203,10 @@
         "Motor": {
           "start": 107,
           "end": 119
+        },
+        "Numero_serie": {
+          "start": 10,
+          "end": 16
         }
       },
       "comentarios": []
@@ -8907,6 +8867,10 @@
         "Estado de uso": {
           "start": 48,
           "end": 52
+        },
+        "Numero_serie": {
+          "start": 10,
+          "end": 16
         }
       },
       "comentarios": [
@@ -12370,12 +12334,7 @@
     },
     {
       "status": "atencao",
-      "spans": {
-        "Numero_serie": {
-          "start": 23,
-          "end": 30
-        }
-      },
+      "spans": {},
       "comentarios": [
         {
           "texto": "Isso aqui pode ser nota de reparo segundo o código RC02",
@@ -13868,7 +13827,12 @@
     },
     {
       "status": "pendente",
-      "spans": {},
+      "spans": {
+        "Modelo": {
+          "start": 0,
+          "end": 10
+        }
+      },
       "comentarios": []
     },
     {
@@ -15991,7 +15955,12 @@
     },
     {
       "status": "pendente",
-      "spans": {},
+      "spans": {
+        "Modelo": {
+          "start": 7,
+          "end": 15
+        }
+      },
       "comentarios": []
     },
     {
@@ -16010,7 +15979,12 @@
     },
     {
       "status": "pendente",
-      "spans": {},
+      "spans": {
+        "Modelo": {
+          "start": 7,
+          "end": 15
+        }
+      },
       "comentarios": []
     },
     {
@@ -17391,6 +17365,11 @@
       "indice_atual": 0,
       "ultimo_liberado": false,
       "checkpoint_automatico": false
+    },
+    "inferencia": {
+      "indice_atual": 1471,
+      "ultimo_liberado": true,
+      "checkpoint_automatico": true
     }
   }
 }

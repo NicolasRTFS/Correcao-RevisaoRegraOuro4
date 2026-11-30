@@ -11,6 +11,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import threading
 import webbrowser
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_SOURCE = BASE_DIR / "PopulacaoMP - Extracao.tsv"
 DEFAULT_OUTPUT = BASE_DIR / "PopulacaoMP - Extracao corrigida.tsv"
+DEFAULT_REVIEW_OUTPUT = BASE_DIR / "PopulacaoMP - Extracao revisada.tsv"
 STATIC_DIR = BASE_DIR / "interface"
 
 DESCRIPTION_FIELD = "descricao_produto"
@@ -38,6 +40,8 @@ EDITABLE_FIELDS = (
     "Motor",
     "Numero_serie",
 )
+INFERENCE_FIELD = "Dados_inferidos"
+EMPTY_INFERENCE_MASK = "0" * len(EDITABLE_FIELDS)
 
 
 class StoreError(ValueError):
@@ -59,15 +63,31 @@ class CorrectionStore:
     source: Path
     output: Path
     state_path: Path
+    review_output: Path | None = None
+    review_state_path: Path | None = None
+    is_review_copy: bool = False
 
     def __post_init__(self) -> None:
         self.lock = threading.RLock()
+        if self.review_output is None:
+            self.review_output = self._derive_review_output(self.output)
+        if self.review_state_path is None:
+            self.review_state_path = self.review_output.with_suffix(
+                self.review_output.suffix + ".estado.json"
+            )
+        self.review_store: CorrectionStore | None = None
         if not self.source.is_file():
             raise StoreError(f"Arquivo de dados não encontrado: {self.source}")
 
-        self.headers, self.original_records = self._read_records(self.source)
+        source_headers, self.original_records = self._read_records(self.source)
+        self.headers = self._add_inference_column(
+            source_headers, self.original_records
+        )
+        migrate_output = False
         if self.output.exists():
             output_headers, self.records = self._read_records(self.output)
+            migrate_output = INFERENCE_FIELD not in output_headers
+            output_headers = self._add_inference_column(output_headers, self.records)
             if output_headers != self.headers:
                 raise StoreError("O arquivo corrigido possui um cabeçalho diferente do original.")
             if len(self.records) != len(self.original_records):
@@ -85,6 +105,11 @@ class CorrectionStore:
                 "checkpoint_automatico": False,
             },
             "revisao": {
+                "indice_atual": 0,
+                "ultimo_liberado": False,
+                "checkpoint_automatico": False,
+            },
+            "inferencia": {
                 "indice_atual": 0,
                 "ultimo_liberado": False,
                 "checkpoint_automatico": False,
@@ -117,6 +142,80 @@ class CorrectionStore:
                 pass
         for state in self.states:
             state.pop("criterios", None)
+        if migrate_output:
+            # Atualiza arquivos corrigidos de versões anteriores sem perder os
+            # dados já revisados. Inferências antigas não podem ser distinguidas
+            # com segurança de preenchimentos manuais e começam desmarcadas.
+            self._save()
+
+    @staticmethod
+    def _derive_review_output(output: Path) -> Path:
+        if "corrigida" in output.stem:
+            stem = output.stem.replace("corrigida", "revisada", 1)
+        else:
+            stem = output.stem + " revisada"
+        return output.with_name(stem + output.suffix)
+
+    def _ensure_review_store(self) -> CorrectionStore:
+        if self.review_store is not None:
+            return self.review_store
+        if not self.output.exists():
+            raise StoreError(
+                "Ainda não há um arquivo de correção disponível. "
+                "Faça e salve ao menos uma correção primeiro."
+            )
+        assert self.review_output is not None
+        assert self.review_state_path is not None
+        if not self.review_state_path.exists():
+            if not self.state_path.exists():
+                self._save_state()
+            try:
+                review_metadata = json.loads(
+                    self.state_path.read_text(encoding="utf-8")
+                )
+            except (json.JSONDecodeError, OSError, TypeError):
+                review_metadata = {
+                    "versao": 4,
+                    "registros": self.states,
+                    "criterios": self.criteria,
+                    "progresso": self.progress,
+                }
+            progress = review_metadata.get("progresso")
+            if isinstance(progress, dict):
+                # O armazenamento delegado usa internamente o slot "correcao"
+                # como checkpoint da revisão independente.
+                progress["correcao"] = progress.get("revisao", {})
+            _atomic_write_text(
+                self.review_state_path,
+                json.dumps(review_metadata, ensure_ascii=False, indent=2) + "\n",
+            )
+        try:
+            review_metadata = json.loads(
+                self.review_state_path.read_text(encoding="utf-8")
+            )
+        except (json.JSONDecodeError, OSError, TypeError):
+            review_metadata = {}
+        if not review_metadata.get("checagem_inferencia_revisao_inicializada"):
+            progress = review_metadata.setdefault("progresso", {})
+            if isinstance(progress, dict):
+                # Antes deste modo existir, este slot era apenas uma cópia do
+                # checkpoint da correção. Ele passa a pertencer exclusivamente
+                # à checagem feita sobre o arquivo revisado.
+                progress["inferencia"] = {}
+            review_metadata["checagem_inferencia_revisao_inicializada"] = True
+            _atomic_write_text(
+                self.review_state_path,
+                json.dumps(review_metadata, ensure_ascii=False, indent=2) + "\n",
+            )
+        self.review_store = CorrectionStore(
+            self.output,
+            self.review_output,
+            self.review_state_path,
+            is_review_copy=True,
+        )
+        # Cria imediatamente o TSV revisado quando ainda não existir.
+        self.review_store.summary("correcao")
+        return self.review_store
 
     @staticmethod
     def _read_records(path: Path) -> tuple[list[str], list[dict[str, str]]]:
@@ -138,10 +237,27 @@ class CorrectionStore:
         return headers, records
 
     @staticmethod
+    def _add_inference_column(
+        headers: list[str], records: list[dict[str, str]]
+    ) -> list[str]:
+        result = list(headers)
+        if INFERENCE_FIELD not in result:
+            result.append(INFERENCE_FIELD)
+        for record in records:
+            mask = record.get(INFERENCE_FIELD, "")
+            record[INFERENCE_FIELD] = (
+                mask
+                if re.fullmatch(rf"[01]{{{len(EDITABLE_FIELDS)}}}", mask)
+                else EMPTY_INFERENCE_MASK
+            )
+        return result
+
+    @staticmethod
     def _empty_state() -> dict[str, Any]:
         return {
             "status": "pendente",
             "spans": {},
+            "origens_inferencia": {},
             "comentarios": [],
             "criterios": [],
         }
@@ -149,7 +265,7 @@ class CorrectionStore:
     def _clean_progress(self, raw_progress: Any) -> dict[str, dict[str, Any]]:
         result: dict[str, dict[str, Any]] = {}
         last_index = max(0, len(self.records) - 1)
-        for mode in ("correcao", "revisao"):
+        for mode in ("correcao", "revisao", "inferencia"):
             raw_mode = (
                 raw_progress.get(mode, {}) if isinstance(raw_progress, dict) else {}
             )
@@ -223,6 +339,19 @@ class CorrectionStore:
                     and 0 <= start < end <= len(description)
                 ):
                     spans[field] = {"start": start, "end": end}
+        inference_origins: dict[str, dict[str, int]] = {}
+        raw_inference_origins = state.get("origens_inferencia", {})
+        if isinstance(raw_inference_origins, dict):
+            for field, span in raw_inference_origins.items():
+                if field not in EDITABLE_FIELDS or not isinstance(span, dict):
+                    continue
+                start, end = span.get("start"), span.get("end")
+                if (
+                    isinstance(start, int)
+                    and isinstance(end, int)
+                    and 0 <= start < end <= len(description)
+                ):
+                    inference_origins[field] = {"start": start, "end": end}
         comments: list[dict[str, str]] = []
         raw_comments = state.get("comentarios", [])
         if isinstance(raw_comments, list):
@@ -252,25 +381,25 @@ class CorrectionStore:
         return {
             "status": status,
             "spans": spans,
+            "origens_inferencia": inference_origins,
             "comentarios": comments,
             "criterios": criteria,
         }
 
     def _validate_mode(self, mode: str) -> None:
-        if mode not in {"correcao", "revisao"}:
+        if mode not in {"correcao", "revisao", "inferencia"}:
             raise StoreError("Modo de trabalho inválido.")
-        if mode == "revisao" and not self.output.exists():
+        if mode in {"revisao", "inferencia"} and not self.output.exists():
             raise StoreError(
-                "Ainda não há um arquivo de correção para revisar. "
+                "Ainda não há um arquivo de correção disponível. "
                 "Faça e salve ao menos uma correção primeiro."
             )
-        if mode == "revisao" and self.review_base_records is None:
-            # Congela a versão produzida pela correção para que "Restaurar
-            # campo" no modo de revisão volte ao início dessa fase, e não ao
-            # conjunto bruto original.
-            self.review_base_records = [dict(record) for record in self.records]
 
     def summary(self, mode: str = "correcao") -> dict[str, Any]:
+        if mode == "revisao":
+            return self._ensure_review_store().summary("correcao")
+        if mode == "inferencia_revisao":
+            return self._ensure_review_store().summary("inferencia")
         with self.lock:
             if mode == "correcao" and not self.output.exists():
                 # Entrar na fase de correção já cria uma cópia integral. Assim,
@@ -279,6 +408,17 @@ class CorrectionStore:
                 self._save()
             self._validate_mode(mode)
             statuses = [state["status"] for state in self.states]
+            inference_candidates = sum(
+                1
+                for original, corrected in zip(
+                    self.original_records, self.records, strict=True
+                )
+                for field in EDITABLE_FIELDS
+                if not original[field].strip() and bool(corrected[field].strip())
+            )
+            marked_inferences = sum(
+                record[INFERENCE_FIELD].count("1") for record in self.records
+            )
             return {
                 "total": len(self.records),
                 "atencao": statuses.count("atencao"),
@@ -288,6 +428,8 @@ class CorrectionStore:
                 "indice_atual": self.progress[mode]["indice_atual"],
                 "ultimo_liberado": self.progress[mode]["ultimo_liberado"],
                 "checkpoint_automatico": self.progress[mode]["checkpoint_automatico"],
+                "candidatos_inferencia": inference_candidates,
+                "inferencias_marcadas": marked_inferences,
             }
 
     def set_progress(
@@ -298,6 +440,22 @@ class CorrectionStore:
         set_checkpoint: bool = False,
         checkpoint_mode: str | None = None,
     ) -> dict[str, Any]:
+        if mode == "revisao":
+            return self._ensure_review_store().set_progress(
+                "correcao",
+                index,
+                reached_last_manually=reached_last_manually,
+                set_checkpoint=set_checkpoint,
+                checkpoint_mode=checkpoint_mode,
+            )
+        if mode == "inferencia_revisao":
+            return self._ensure_review_store().set_progress(
+                "inferencia",
+                index,
+                reached_last_manually=reached_last_manually,
+                set_checkpoint=set_checkpoint,
+                checkpoint_mode=checkpoint_mode,
+            )
         with self.lock:
             self._validate_mode(mode)
             self._validate_index(index)
@@ -319,6 +477,10 @@ class CorrectionStore:
             return self.summary(mode)
 
     def get(self, index: int, mode: str = "correcao") -> dict[str, Any]:
+        if mode == "revisao":
+            return self._ensure_review_store().get(index, "correcao")
+        if mode == "inferencia_revisao":
+            return self._ensure_review_store().get(index, "inferencia")
         with self.lock:
             self._validate_mode(mode)
             self._validate_index(index)
@@ -329,8 +491,6 @@ class CorrectionStore:
                 "registro": dict(self.records[index]),
                 "registro_original": dict(
                     self.original_records[index]
-                    if mode == "correcao"
-                    else self.review_base_records[index]  # type: ignore[index]
                 ),
                 "estado": state,
                 "resumo": self.summary(mode),
@@ -339,6 +499,10 @@ class CorrectionStore:
     def update(
         self, index: int, payload: dict[str, Any], mode: str = "correcao"
     ) -> dict[str, Any]:
+        if mode == "revisao":
+            return self._ensure_review_store().update(index, payload, "correcao")
+        if mode == "inferencia_revisao":
+            return self._ensure_review_store().update(index, payload, "inferencia")
         with self.lock:
             self._validate_mode(mode)
             self._validate_index(index)
@@ -347,11 +511,26 @@ class CorrectionStore:
                 raise StoreError("O registro enviado é inválido.")
 
             record = dict(self.records[index])
-            for field in (DESCRIPTION_FIELD, *EDITABLE_FIELDS):
-                value = raw_record.get(field, record[field])
-                if not isinstance(value, str):
-                    raise StoreError(f"O campo {field!r} precisa ser texto.")
-                record[field] = value
+            if mode != "inferencia":
+                for field in (DESCRIPTION_FIELD, *EDITABLE_FIELDS):
+                    value = raw_record.get(field, record[field])
+                    if not isinstance(value, str):
+                        raise StoreError(f"O campo {field!r} precisa ser texto.")
+                    record[field] = value
+
+            inference_mask = raw_record.get(INFERENCE_FIELD, record[INFERENCE_FIELD])
+            if not isinstance(inference_mask, str) or not re.fullmatch(
+                rf"[01]{{{len(EDITABLE_FIELDS)}}}", inference_mask
+            ):
+                raise StoreError(
+                    f"O campo {INFERENCE_FIELD!r} precisa conter "
+                    f"{len(EDITABLE_FIELDS)} dígitos 0 ou 1."
+                )
+            normalized_mask = list(inference_mask)
+            for field_index, field in enumerate(EDITABLE_FIELDS):
+                if not record[field].strip():
+                    normalized_mask[field_index] = "0"
+            record[INFERENCE_FIELD] = "".join(normalized_mask)
 
             if "criterios" in payload:
                 self.criteria = self._clean_criteria(payload["criterios"])
@@ -359,20 +538,23 @@ class CorrectionStore:
             raw_state = {
                 "status": payload.get("status", self.states[index]["status"]),
                 "spans": payload.get("spans", self.states[index]["spans"]),
+                "origens_inferencia": payload.get(
+                    "origens_inferencia",
+                    self.states[index].get("origens_inferencia", {}),
+                ),
                 "comentarios": payload.get(
                     "comentarios", self.states[index]["comentarios"]
                 ),
             }
             state = self._clean_state(raw_state, record)
+            for field in EDITABLE_FIELDS:
+                if not record[field].strip():
+                    state["origens_inferencia"].pop(field, None)
             state.pop("criterios", None)
 
             self.records[index] = record
             self.states[index] = state
             self._save()
-            if mode == "correcao":
-                # Uma nova alteração da correção passa a compor a próxima base
-                # da revisão.
-                self.review_base_records = None
             return self.get(index, mode)
 
     def _validate_index(self, index: int) -> None:
@@ -396,19 +578,24 @@ class CorrectionStore:
         self._save_state()
 
     def _save_state(self) -> None:
+        metadata = {
+            "versao": 4,
+            "registros": [
+                {
+                    key: value
+                    for key, value in state.items()
+                    if key != "origens_inferencia" or value
+                }
+                for state in self.states
+            ],
+            "criterios": self.criteria,
+            "progresso": self.progress,
+        }
+        if self.is_review_copy:
+            metadata["checagem_inferencia_revisao_inicializada"] = True
         _atomic_write_text(
             self.state_path,
-            json.dumps(
-                {
-                    "versao": 3,
-                    "registros": self.states,
-                    "criterios": self.criteria,
-                    "progresso": self.progress,
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-            + "\n",
+            json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
         )
 
 
@@ -515,6 +702,8 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--arquivo", type=Path, default=DEFAULT_SOURCE)
     result.add_argument("--saida", type=Path, default=DEFAULT_OUTPUT)
     result.add_argument("--estado", type=Path)
+    result.add_argument("--saida-revisao", type=Path)
+    result.add_argument("--estado-revisao", type=Path)
     result.add_argument("--host", default="127.0.0.1")
     result.add_argument("--porta", type=int, default=8765)
     result.add_argument("--nao-abrir", action="store_true")
@@ -532,8 +721,28 @@ def main(argv: Sequence[str] | None = None) -> None:
         if args.estado
         else output.with_suffix(output.suffix + ".estado.json")
     )
+    review_output = (
+        args.saida_revisao.resolve()
+        if args.saida_revisao
+        else CorrectionStore._derive_review_output(output)
+    )
+    review_state_path = (
+        args.estado_revisao.resolve()
+        if args.estado_revisao
+        else review_output.with_suffix(review_output.suffix + ".estado.json")
+    )
+    if review_output in {source, output}:
+        raise SystemExit(
+            "O arquivo de revisão precisa ser diferente do original e do corrigido."
+        )
     try:
-        store = CorrectionStore(source, output, state_path)
+        store = CorrectionStore(
+            source,
+            output,
+            state_path,
+            review_output,
+            review_state_path,
+        )
     except StoreError as exc:
         raise SystemExit(str(exc)) from exc
 
@@ -542,6 +751,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     address = f"http://{args.host}:{server.server_port}"
     print(f"Interface disponível em {address}")
     print(f"As correções serão salvas em: {output}")
+    print(f"As revisões serão salvas em: {review_output}")
     if not args.nao_abrir:
         threading.Timer(0.5, webbrowser.open, args=(address,)).start()
     try:

@@ -13,6 +13,11 @@ const FIELD_LABELS = {
   "Numero_serie": "Número de série",
 };
 
+const INFERENCE_FIELD = "Dados_inferidos";
+const INFERENCE_FIELDS = [
+  "Categoria", "Marca", "Modelo", "Ano", "Estado de uso", "Chassi", "Motor", "Numero_serie",
+];
+
 const CATEGORY_OPTIONS = [
   "Motoniveladoras e Patrols",
   "Trator de Esteira",
@@ -95,6 +100,8 @@ const state = {
   fields: [],
   record: null,
   originalRecord: null,
+  inferredFields: new Set(),
+  inferenceOrigins: {},
   spans: {},
   comments: [],
   criteria: [],
@@ -107,7 +114,12 @@ const state = {
   checkpointAutomatic: false,
   dirty: false,
   inputTimer: null,
-  sessionPositions: { correcao: null, revisao: null },
+  sessionPositions: {
+    correcao: null,
+    revisao: null,
+    inferencia: null,
+    inferencia_revisao: null,
+  },
   commentsPinned: false,
   commentsCloseTimer: null,
   commentsAnimationTimer: null,
@@ -125,6 +137,10 @@ const unavailableScreen = $("#unavailable-screen");
 const workspace = $("#workspace");
 const description = $("#description");
 const fieldsContainer = $("#fields");
+
+function isInferenceMode(mode = state.mode) {
+  return mode === "inferencia" || mode === "inferencia_revisao";
+}
 
 function applyTheme(theme) {
   const dark = theme === "dark";
@@ -163,6 +179,29 @@ function showToast(message, isError = false) {
   toast.classList.add("visible");
   clearTimeout(showToast.timer);
   showToast.timer = setTimeout(() => toast.classList.remove("visible"), 2600);
+}
+
+function decodeInferenceMask(value) {
+  const mask = /^[01]{8}$/.test(value || "") ? value : "00000000";
+  return new Set(INFERENCE_FIELDS.filter((_, index) => mask[index] === "1"));
+}
+
+function syncInferenceMask() {
+  state.record[INFERENCE_FIELD] = INFERENCE_FIELDS
+    .map((field) => state.inferredFields.has(field) ? "1" : "0")
+    .join("");
+}
+
+function setFieldInferred(field, inferred) {
+  if (inferred) state.inferredFields.add(field);
+  else state.inferredFields.delete(field);
+  syncInferenceMask();
+}
+
+function recordMarksFieldAsInferred(record, field) {
+  const index = INFERENCE_FIELDS.indexOf(field);
+  return index >= 0 && /^[01]{8}$/.test(record?.[INFERENCE_FIELD] || "") &&
+    record[INFERENCE_FIELD][index] === "1";
 }
 
 function openSearch(value, emptyMessage = "Não há conteúdo para pesquisar.") {
@@ -353,6 +392,109 @@ function findVinYearCodeHighlight(text) {
   }];
 }
 
+function isInferenceCandidate(field) {
+  if (!isInferenceMode()) return false;
+  const original = (state.originalRecord?.[field] || "").trim();
+  const corrected = (state.record?.[field] || "").trim();
+  return original === "" && corrected !== "";
+}
+
+function inferenceCandidateFields() {
+  return INFERENCE_FIELDS.filter(isInferenceCandidate);
+}
+
+function updateAcceptAllInferencesButton() {
+  const button = $("#accept-all-inferences");
+  if (!isInferenceMode() || !state.record) return;
+  const candidates = inferenceCandidateFields();
+  const remaining = candidates.filter((field) => !state.inferredFields.has(field));
+  button.disabled = remaining.length === 0;
+  button.textContent = candidates.length === 0
+    ? "Nenhuma inferência sugerida"
+    : (remaining.length === 0 ? "Todas as inferências aceitas ✓" : "Aceitar todas as inferências");
+}
+
+function acceptAllInferenceCandidates() {
+  const candidates = inferenceCandidateFields();
+  const remaining = candidates.filter((field) => !state.inferredFields.has(field));
+  if (remaining.length === 0) {
+    showToast(candidates.length
+      ? "Todas as inferências deste item já estão aceitas."
+      : "Este item não possui sugestões de inferência.");
+    return;
+  }
+  for (const field of remaining) setFieldInferred(field, true);
+  renderDescription();
+  renderFields();
+  markDirty();
+  showToast(remaining.length === 1
+    ? "1 inferência aceita neste item."
+    : `${remaining.length} inferências aceitas neste item.`);
+}
+
+function chassisPositionInDescription(text) {
+  const chassis = (state.record.Chassi || "").trim();
+  if (!chassis) return -1;
+  const savedSpan = state.spans.Chassi;
+  if (
+    savedSpan && Number.isInteger(savedSpan.start) && Number.isInteger(savedSpan.end) &&
+    savedSpan.end - savedSpan.start >= chassis.length
+  ) return savedSpan.start;
+  return text.toLocaleLowerCase("pt-BR").indexOf(chassis.toLocaleLowerCase("pt-BR"));
+}
+
+function chassisInferenceOrigin(field, text) {
+  const suggestion = chassisSuggestionForField(field, true);
+  if (!suggestion || normalizeChassisComparison(state.record[field]) !==
+    normalizeChassisComparison(suggestion.value)) return null;
+  const chassis = (state.record.Chassi || "").trim().toLocaleUpperCase("pt-BR");
+  const start = chassisPositionInDescription(text);
+  if (start < 0) return null;
+  const rule = CHASSIS_PREFIX_RULES[chassis.slice(0, 3)];
+  if (field === "Marca") return { start, end: start + 3 };
+  if (field === "Ano") return { start: start + 9, end: start + 10 };
+  if (field === "Modelo" && rule?.modelLength) {
+    return { start: start + 3, end: start + 3 + rule.modelLength };
+  }
+  if (field === "Categoria" && rule?.category?.[0]) {
+    return { start: start + 3, end: start + 3 + rule.category[0].length };
+  }
+  if (field === "Numero_serie" && Number.isInteger(rule?.serialStart)) {
+    return { start: start + rule.serialStart, end: start + chassis.length };
+  }
+  return null;
+}
+
+function inferenceOriginForField(field, text) {
+  const stored = state.inferenceOrigins[field];
+  if (stored && Number.isInteger(stored.start) && Number.isInteger(stored.end)) {
+    return stored;
+  }
+  const chassisOrigin = chassisInferenceOrigin(field, text);
+  if (chassisOrigin) return chassisOrigin;
+  const savedSpan = state.spans[field];
+  if (savedSpan && Number.isInteger(savedSpan.start) && Number.isInteger(savedSpan.end)) {
+    return savedSpan;
+  }
+  const value = (state.record[field] || "").trim();
+  const start = value
+    ? text.toLocaleLowerCase("pt-BR").indexOf(value.toLocaleLowerCase("pt-BR"))
+    : -1;
+  return start >= 0 ? { start, end: start + value.length } : null;
+}
+
+function inferenceOriginHighlights(text) {
+  return INFERENCE_FIELDS
+    .filter(isInferenceCandidate)
+    .map((field) => ({ field, origin: inferenceOriginForField(field, text) }))
+    .filter(({ origin }) => origin)
+    .map(({ field, origin }) => ({
+      field,
+      ...origin,
+      className: "inference-origin-highlight",
+    }));
+}
+
 function splitHighlightAroundBlocks(field, span, blocks) {
   let pieces = [{ field, start: span.start, end: span.end }];
   for (const block of blocks) {
@@ -412,13 +554,12 @@ function renderDescription() {
     )
   );
   const vinYearCodeHighlight = findVinYearCodeHighlight(text);
-  const automaticHighlights = [
-    ...categoryHighlights,
-    ...usageStateHighlights,
-    ...vinYearCodeHighlight,
-  ];
+  const automaticHighlights = isInferenceMode()
+    ? inferenceOriginHighlights(text)
+    : [...categoryHighlights, ...usageStateHighlights, ...vinYearCodeHighlight];
   const manualHighlights = Object.entries(state.spans)
     .filter(([field]) => field !== "Categoria")
+    .filter(() => !isInferenceMode())
     .flatMap(([field, span]) =>
       splitHighlightAroundBlocks(field, span, automaticHighlights)
     );
@@ -597,6 +738,7 @@ function displayedChassisSuggestionForField(field) {
 function acceptChassisSuggestion(field, value = displayedChassisSuggestionForField(field)?.value) {
   if (!field || value === undefined || value === null || value === "") return;
   state.record[field] = String(value);
+  setFieldInferred(field, true);
   delete state.spans[field];
   renderDescription();
   renderFields();
@@ -608,6 +750,8 @@ function returnVinYearSuggestion() {
   const suggestion = vinYearSuggestion();
   if (!suggestion) return;
   state.record.Ano = "";
+  setFieldInferred("Ano", false);
+  delete state.inferenceOrigins.Ano;
   delete state.spans.Ano;
   renderDescription();
   renderFields();
@@ -622,6 +766,7 @@ function updateChassisSuggestionsUI() {
     const control = card?.querySelector(".field-control");
     if (!control) continue;
     control.querySelector(".chassis-suggestion")?.remove();
+    if (isInferenceMode()) continue;
     const suggestion = displayedChassisSuggestionForField(field);
     card.classList.toggle("has-chassis-suggestion", Boolean(suggestion));
     card.classList.toggle("has-chassis-mismatch", fieldHasChassisMismatch(field));
@@ -673,17 +818,29 @@ function renderFields() {
       control = `<input type="text" value="${escapeAttribute(state.record[field] || "")}" aria-label="${escapeAttribute(FIELD_LABELS[field] || field)}">`;
     }
     const suggestion = displayedChassisSuggestionForField(field);
-    card.classList.toggle("has-chassis-suggestion", Boolean(suggestion));
-    card.classList.toggle("has-chassis-mismatch", fieldHasChassisMismatch(field));
-    const suggestionControl = suggestion
+    const inferenceCandidate = isInferenceCandidate(field);
+    const inferred = state.inferredFields.has(field);
+    card.classList.toggle("has-chassis-suggestion", !isInferenceMode() && Boolean(suggestion));
+    card.classList.toggle("has-chassis-mismatch", !isInferenceMode() && fieldHasChassisMismatch(field));
+    card.classList.toggle("inference-candidate", inferenceCandidate && !inferred);
+    card.classList.toggle("inference-confirmed", inferenceCandidate && inferred);
+    card.classList.toggle("inference-unexpected", !inferenceCandidate && inferred);
+    const suggestionControl = !isInferenceMode() && suggestion
       ? `<button type="button" class="chassis-suggestion" data-field="${escapeAttribute(field)}" data-value="${escapeAttribute(suggestion.value)}" title="${escapeAttribute(suggestion.title)}">Sugestão: ${escapeHtml(suggestion.value)}</button>`
+      : "";
+    const inferenceControl = isInferenceMode() && (inferenceCandidate || inferred)
+      ? `<button type="button" class="inference-toggle${inferred ? " active" : ""}" data-field="${escapeAttribute(field)}">${inferred ? "Inferido ✓" : "Marcar inferido"}</button>`
+      : "";
+    const originControl = isInferenceMode() && inferenceCandidate
+      ? `<button type="button" class="inference-origin-select" data-field="${escapeAttribute(field)}">${state.inferenceOrigins[field] ? "Alterar origem" : "Selecionar origem"}</button>`
       : "";
     card.innerHTML = `
       <span class="swatch"></span>
       <label><kbd>${fieldIndex + 1}</kbd>${escapeHtml(FIELD_LABELS[field] || field)}</label>
-      <div class="field-control">${control}${suggestionControl}</div>
+      <div class="field-control">${control}${suggestionControl}${inferenceControl}${originControl}</div>
     `;
     const editor = card.querySelector("input, select");
+    editor.disabled = isInferenceMode();
     updateChassisValidation(card, editor, state.record[field] || "");
     card.addEventListener("click", (event) => {
       if (event.target.closest(".chassis-suggestion")) return;
@@ -698,12 +855,14 @@ function renderFields() {
       openSearch(value);
     }, true);
     card.addEventListener("contextmenu", (event) => {
+      if (isInferenceMode()) return;
       event.preventDefault();
       event.stopPropagation();
       activateField(field, false);
       openFieldContextMenu(field, event.clientX, event.clientY);
     });
     card.addEventListener("dblclick", (event) => {
+      if (isInferenceMode()) return;
       const suggestion = displayedChassisSuggestionForField(field);
       if (!suggestion) return;
       event.preventDefault();
@@ -711,6 +870,10 @@ function renderFields() {
     });
     card.addEventListener("click", (event) => {
       if (event.target.closest("input, select, button")) return;
+      if (isInferenceMode()) {
+        if (inferenceCandidate) activateField(field, true);
+        return;
+      }
       if (state.activeField === field) {
         deactivateField();
         return;
@@ -735,6 +898,8 @@ function renderFields() {
     editor.addEventListener("input", () => {
       if (field === "Categoria") state.categoryFilter = "";
       state.record[field] = editor.value;
+      setFieldInferred(field, false);
+      delete state.inferenceOrigins[field];
       updateChassisValidation(card, editor, editor.value);
       updateChassisSuggestionsUI();
       // Um valor digitado manualmente deixa de representar necessariamente o
@@ -798,6 +963,8 @@ function renderFields() {
         event.preventDefault();
         editor.value = "";
         state.record[field] = "";
+        setFieldInferred(field, false);
+        delete state.inferenceOrigins[field];
         delete state.spans[field];
         renderDescription();
         syncActiveFieldUI();
@@ -807,9 +974,31 @@ function renderFields() {
     fieldsContainer.appendChild(card);
   }
   syncActiveFieldUI();
+  updateAcceptAllInferencesButton();
 }
 
 fieldsContainer.addEventListener("click", (event) => {
+  const originSelect = event.target.closest(".inference-origin-select");
+  if (originSelect) {
+    event.preventDefault();
+    event.stopPropagation();
+    activateField(originSelect.dataset.field, true);
+    showToast(`Selecione na descrição a origem de ${FIELD_LABELS[originSelect.dataset.field] || originSelect.dataset.field}.`);
+    return;
+  }
+  const inferenceToggle = event.target.closest(".inference-toggle");
+  if (inferenceToggle) {
+    event.preventDefault();
+    event.stopPropagation();
+    const field = inferenceToggle.dataset.field;
+    const inferred = !state.inferredFields.has(field);
+    setFieldInferred(field, inferred);
+    renderDescription();
+    renderFields();
+    markDirty();
+    showToast(`${FIELD_LABELS[field] || field}: ${inferred ? "marcado como inferido" : "marcação de inferência removida"}.`);
+    return;
+  }
   const suggestion = event.target.closest(".chassis-suggestion");
   if (!suggestion) return;
   event.preventDefault();
@@ -824,6 +1013,8 @@ $("#check-mode").addEventListener("change", (event) => {
     ? "Modo checagem ativado: divergências com as sugestões estão em laranja."
     : "Modo checagem desativado.");
 });
+
+$("#accept-all-inferences").addEventListener("click", acceptAllInferenceCandidates);
 
 function syncActiveFieldUI() {
   document.querySelectorAll(".field-card").forEach((card) => {
@@ -882,6 +1073,8 @@ function openFieldContextMenu(field, clientX, clientY) {
 function clearActiveField() {
   if (!state.activeField) return;
   state.record[state.activeField] = "";
+  setFieldInferred(state.activeField, false);
+  delete state.inferenceOrigins[state.activeField];
   delete state.spans[state.activeField];
   renderDescription();
   renderFields();
@@ -892,6 +1085,8 @@ function resetActiveField() {
   if (!state.activeField) return;
   const field = state.activeField;
   state.record[field] = state.originalRecord[field] || "";
+  setFieldInferred(field, recordMarksFieldAsInferred(state.originalRecord, field));
+  delete state.inferenceOrigins[field];
   delete state.spans[field];
   inferMissingSpans([field]);
   renderDescription();
@@ -908,7 +1103,9 @@ function renderSummary(summary) {
   $("#counter").textContent = `Registro ${state.index + 1} de ${summary.total}`;
   $("#counter").classList.toggle("is-checkpoint", state.index === state.checkpointIndex);
   $("#checkpoint-label").textContent = `${state.checkpointAutomatic ? "Checkpoint automático" : "Checkpoint"}: registro ${state.checkpointIndex + 1}`;
-  $("#progress-summary").textContent = `${summary.atencao} com atenção · ${summary.pendentes} sem marcador`;
+  $("#progress-summary").textContent = isInferenceMode()
+    ? `${summary.candidatos_inferencia} candidatos · ${summary.inferencias_marcadas} marcados como inferidos`
+    : `${summary.atencao} com atenção · ${summary.pendentes} sem marcador`;
   $("#progress-bar").style.width = `${summary.total ? ((state.index + 1) / summary.total) * 100 : 0}%`;
   $("#checkpoint-marker").style.left = `${summary.total ? ((state.checkpointIndex + 1) / summary.total) * 100 : 0}%`;
   $("#checkpoint-marker").title = `Checkpoint no registro ${state.checkpointIndex + 1}`;
@@ -932,7 +1129,9 @@ function renderSummary(summary) {
 function animateCheckpoint() {
   const counter = $("#counter");
   const bubble = $("#checkpoint-bubble");
-  const action = state.mode === "correcao" ? "corrigido" : "revisado";
+  const action = state.mode === "correcao"
+    ? "corrigido"
+    : (state.mode === "revisao" ? "revisado" : "checado");
   bubble.textContent = `Último dado ${action}: ${state.index + 1}`;
 
   counter.classList.remove("checkpoint-flash");
@@ -1143,7 +1342,10 @@ function renderCriteria() {
 function renderRecord(data) {
   state.record = data.registro;
   state.originalRecord = data.registro_original;
+  state.inferredFields = decodeInferenceMask(state.record[INFERENCE_FIELD]);
+  syncInferenceMask();
   state.spans = data.estado.spans || {};
+  state.inferenceOrigins = data.estado.origens_inferencia || {};
   state.comments = data.estado.comentarios || [];
   state.criteria = data.estado.criterios || [];
   state.status = data.estado.status;
@@ -1201,12 +1403,14 @@ async function saveRecord(status = state.status) {
   state.dirty = false;
   setSaveState("Salvando…");
   try {
+    syncInferenceMask();
     const data = await request("/api/registro", {
       method: "POST",
       body: JSON.stringify({
         index: state.index,
         registro: state.record,
         spans: state.spans,
+        origens_inferencia: state.inferenceOrigins,
         comentarios: state.comments,
         criterios: state.criteria,
         status: state.status,
@@ -1295,6 +1499,19 @@ function applySelection() {
   const text = descriptionText();
   if (offsets.start >= offsets.end) return;
 
+  if (isInferenceMode()) {
+    if (!state.activeField || !isInferenceCandidate(state.activeField)) return;
+    const field = state.activeField;
+    state.inferenceOrigins[field] = offsets;
+    selection.removeAllRanges();
+    deactivateField();
+    renderDescription();
+    renderFields();
+    markDirty();
+    showToast(`Origem de ${FIELD_LABELS[field] || field} marcada na descrição.`);
+    return;
+  }
+
   if (state.searchMode) {
     const selectedText = text.slice(offsets.start, offsets.end);
     selection.removeAllRanges();
@@ -1319,6 +1536,8 @@ function applySelection() {
   }
   state.spans[state.activeField] = offsets;
   state.record[state.activeField] = text.slice(offsets.start, offsets.end);
+  setFieldInferred(state.activeField, false);
+  delete state.inferenceOrigins[state.activeField];
   state.record.descricao_produto = text;
   selection.removeAllRanges();
   renderDescription();
@@ -1386,7 +1605,13 @@ async function confirmCheckpoint(checkpointMode) {
     }
     await saveProgress(state.index, false, true, checkpointMode);
     animateCheckpoint();
-    const label = state.mode === "correcao" ? "Correção" : "Revisão";
+    const label = state.mode === "correcao"
+      ? "Correção"
+      : (state.mode === "revisao"
+        ? "Revisão"
+        : (state.mode === "inferencia_revisao"
+          ? "Checagem de inferência da revisão"
+          : "Checagem de inferência"));
     showToast(
       checkpointMode === "automatico"
         ? `Checkpoint automático de ${label.toLowerCase()} ativado no registro ${state.index + 1}.`
@@ -1439,12 +1664,39 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
+  if (
+    isInferenceMode() &&
+    event.key === "Shift" &&
+    !(event.target instanceof HTMLInputElement) &&
+    !(event.target instanceof HTMLTextAreaElement) &&
+    !(event.target instanceof HTMLSelectElement) &&
+    !event.target.isContentEditable
+  ) {
+    event.preventDefault();
+    acceptAllInferenceCandidates();
+    return;
+  }
+
   const target = event.target;
   const digitMatch = event.code.match(/^(?:Digit|Numpad)([1-8])$/);
   const digitShortcutBlocked =
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
     target.isContentEditable;
+  const clearShortcutBlocked =
+    digitShortcutBlocked || target instanceof HTMLSelectElement;
+  if (
+    !isInferenceMode() &&
+    state.activeField &&
+    event.key.toLocaleLowerCase("pt-BR") === "l" &&
+    !clearShortcutBlocked
+  ) {
+    event.preventDefault();
+    const field = state.activeField;
+    clearActiveField();
+    showToast(`${FIELD_LABELS[field] || field} limpo. A marca de inferência foi removida.`);
+    return;
+  }
   if (
     event.key.toLocaleLowerCase("pt-BR") === "x" &&
     state.activeField === "Ano" &&
@@ -1607,15 +1859,32 @@ async function setMode(mode) {
     unavailableScreen.classList.add("hidden");
     workspace.classList.remove("hidden");
     const correction = mode === "correcao";
-    $("#mode-title").textContent = correction ? "Modo de correção" : "Modo de revisão";
-    $("#edit-hint").textContent = "Somente seleção";
-    $("#checkpoint").textContent = correction ? "Corrigido até aqui" : "Revisado até aqui";
-    $("#selection-instruction").textContent = correction
+    const inference = isInferenceMode(mode);
+    const reviewInference = mode === "inferencia_revisao";
+    $("#mode-title").textContent = correction
+      ? "Modo de correção"
+      : (reviewInference
+        ? "Modo de checagem de inferência da revisão"
+        : (inference ? "Modo de checagem de inferência" : "Modo de revisão"));
+    $("#edit-hint").textContent = inference ? "Valores bloqueados" : "Somente seleção";
+    $("#checkpoint").textContent = correction
+      ? "Corrigido até aqui"
+      : (inference ? "Checado até aqui" : "Revisado até aqui");
+    $("#check-mode-control").classList.toggle("hidden", inference);
+    $("#accept-all-inferences").classList.toggle("hidden", !inference);
+    $("#reset-field").classList.toggle("hidden", inference);
+    $("#clear-field").classList.toggle("hidden", inference);
+    $("#shortcut-help").classList.toggle("hidden", inference);
+    $("#selection-instruction").textContent = inference
+      ? (reviewInference
+        ? "Os campos vazios no TSV corrigido e preenchidos no revisado vibram em amarelo. Confira a origem destacada na descrição e use “Marcar inferido” somente quando o valor tiver sido derivado de outro dado durante a revisão."
+        : "Os campos vazios no TSV original e preenchidos no corrigido vibram em amarelo. Confira a origem destacada na descrição e use “Marcar inferido” somente quando o valor tiver sido derivado de outro dado.")
+      : correction
       ? "Selecione trechos da descrição e edite somente os campos extraídos. Quando o Chassi permitir uma decodificação segura, use os botões de sugestão ao lado dos campos vazios. As mudanças são salvas automaticamente no arquivo de correção."
       : "Revise os trechos e edite somente os campos extraídos do arquivo de correção. Quando o Chassi permitir uma decodificação segura, use os botões de sugestão ao lado dos campos vazios.";
     await loadRecord(state.index);
   } catch (error) {
-    if (mode === "revisao") {
+    if (mode === "revisao" || isInferenceMode(mode)) {
       modeScreen.classList.add("hidden");
       workspace.classList.add("hidden");
       unavailableScreen.classList.remove("hidden");

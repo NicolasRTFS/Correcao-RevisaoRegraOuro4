@@ -25,6 +25,16 @@
               <strong>Revisão</strong>
               <small>Revise e edite o conjunto completo produzido durante a correção.</small>
             </button>
+            <button class="mode-option inference" data-mode="inferencia">
+              <span class="mode-icon">⌁</span>
+              <strong>Checagem de inferência</strong>
+              <small>Compare original e corrigido para confirmar quais valores foram inferidos.</small>
+            </button>
+            <button class="mode-option inference review-inference" data-mode="inferencia_revisao">
+              <span class="mode-icon">⌁✓</span>
+              <strong>Inferência da revisão</strong>
+              <small>Compare corrigido e revisado para conferir as inferências da revisão.</small>
+            </button>
           </div>
         </div>
       </section>
@@ -84,13 +94,14 @@
             <p id="selection-instruction" class="instruction">
               Clique em um campo colorido e selecione na descrição o trecho correspondente.
             </p>
-            <p class="shortcut-help">
+            <p id="shortcut-help" class="shortcut-help">
               <strong>Atalhos:</strong> use as teclas <kbd>1</kbd> a <kbd>8</kbd>
               da fileira superior ou do teclado numérico para selecionar os campos de extração.
               A tecla <kbd>1</kbd> abre exclusivamente a lista de Categoria.
               Depois de pressionar <kbd>1</kbd>, digite letras para filtrar as categorias; o filtro é limpo ao trocar de dado.
               Pressione <kbd>9</kbd> e selecione um trecho da descrição para pesquisá-lo; pressione <kbd>9</kbd> novamente para cancelar.
               Pressione novamente o número do campo ativo para desmarcá-lo.
+              Com um campo ativo, pressione <kbd>L</kbd> para limpar seu conteúdo.
               Clique novamente no campo ativo ou pressione <kbd>Esc</kbd> para desmarcá-lo.
               O <kbd>Enter</kbd> principal ou numérico avança para o próximo dado.
               O botão direito abre as opções de restaurar e limpar o campo.
@@ -121,7 +132,8 @@
                 <h2>Campos da extração</h2>
               </div>
               <div class="field-actions">
-                <label class="check-mode-toggle" title="Destaca campos cujo valor difere da sugestão obtida pelo Chassi">
+                <button id="accept-all-inferences" class="primary compact hidden" type="button" title="Atalho: Shift">Aceitar todas as inferências</button>
+                <label id="check-mode-control" class="check-mode-toggle" title="Destaca campos cujo valor difere da sugestão obtida pelo Chassi">
                   <input id="check-mode" type="checkbox">
                   <span>Modo checagem</span>
                 </label>
